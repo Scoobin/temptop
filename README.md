@@ -10,10 +10,10 @@
 │ 40°C┤⠒⠊⠉⠉⠁┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 │ 35°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 ├─ 09:35:16 ────────────────────────────────────────────────────────── 09:40:16 [5m] ─┤
-│ [1] [✓] ● CPU (Tctl)       60.0° M:64°  [3] [✓] ● GPU (RTX 3060)     52.0° M:55°   │
-│ [2] [✓] ● NVMe (Overall)   41.0° M:44°  [4] [✓] ● Motherboard        64.0° M:66°   │
+│     [1] ● CPU (Tctl)      60.0° M:64°     [3] ● GPU (RTX 3060)  52.0° M:55°    │
+│     [2] ● NVMe (Overall)  41.0° M:44°     [4] ● Motherboard     64.0° M:66°    │
 │                                                                                    │
-╰─ [1-9] Toggle  [+/-] Rate  [</>] Time  [M] Sensors  [D] Reset  [Q] Quit ───────────╯
+╰─ [1-9] Toggle  [+/-] Rate  [</>] Time  Sensors  Pause  Ctrl+Defaults  Help  Quit ──╯
 ```
 
 ---
@@ -38,7 +38,7 @@
   - **Disabled Sensor Filtering**: Sensors that are disabled are excluded from the main key on subsequent runs, reclaiming vertical rows for the graph.
   - **Dynamic Column Packing**: Automatically packs more devices per line when names are shortened by the user.
   - **Clean Spacing**: One blank separator row between sensor devices and bottom navigation controls.
-- **Full-Featured Sensor Settings (`M` or `Enter`)**:
+- **Full-Featured Sensor Settings (`S` or `Enter`)**:
   - Seamless navigation with `Up`/`Down`, `k`/`j`, `PageUp`/`PageDown`, and `Home`/`End`.
   - Live graph display freezes cleanly while modals are open; upon exiting, graph refreshes with all background data gathered while in the menu.
   - Rename sensors, toggle visibility, adjust alarm thresholds with indicators, and cycle colors.
@@ -120,16 +120,15 @@ Options:
 | `1` – `9` | **Toggle Sensor**: Immediately show/hide sensors 1 through 9 |
 | `+` / `-` | **Sample Frequency**: Increase / decrease sample interval by 250ms (down to 100ms) |
 | `>` / `<` (or `w` / `W`) | **Plot Duration**: Cycle plot time window (30s, 1m, 2m, 3m, 5m, 10m, 15m, 20m, 30m, 60m) |
-| `M` or `Enter` | **Sensor Settings**: Open interactive menu to rename sensors, toggle alarms, edit thresholds, and change colors |
+| `S` or `Enter` | **Sensor Settings**: Open interactive menu to rename sensors, toggle alarms, edit thresholds, and change colors |
 | `P` | **Pause / Resume**: Freeze live graph plotting for inspection |
-| `S` | **Save Settings**: Force save current settings to configuration file |
-| `D` or `Ctrl+R` | **Reset Defaults**: Prompt to reset all settings, names, colors, and alarms to factory defaults |
+| `Ctrl+D` | **Reset Defaults**: Prompt to reset all settings, names, colors, and alarms to factory defaults |
 | `H` or `?` | **Help**: View keyboard shortcut overlay |
 | `Q` or `Esc` | **Quit**: Exit application cleanly (current settings are auto-saved) |
 
 ---
 
-## Sensor Settings Modal (`M` or `Enter`)
+## Sensor Settings Modal (`S` or `Enter`)
 
 When inside Sensor Settings:
 - `Up` / `Down` (`k` / `j`): Select sensor
@@ -142,7 +141,7 @@ When inside Sensor Settings:
 - `+` / `-` (`Right` / `Left`): Adjust alarm threshold temperature (±1°C)
 - `C`: Cycle line color through the 16-color palette
 - `W` / `S`: Change display order of sensors
-- `Enter` / `Esc` / `M` / `Q`: Close settings and return to graph
+- `Enter` / `Esc` / `Q`: Close settings and return to graph
 
 ---
 

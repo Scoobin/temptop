@@ -2,6 +2,20 @@
 # Terminal temperature monitoring program by Scoobin.
 
 
+## [0.9.0]
+
+### Added
+- Display the application version in the bottom-right corner of the Help screen (`H`) border.
+
+### Changed
+- Reduced space between sensor names and temperatures for readability.
+- Changed device key shortcut numbers (`[1]`–`[9]`) to dark grey text to stand out less.
+- Changed the Sensor Settings key-bind from `M` to `S` and changed Reset Defaults from `D` / `Ctrl+R` to `Ctrl+D`.
+- Updated the bottom controls bar to include shortcut keys in the name to save space (`Sensors`, `Pause`, `Help`, `Quit`, and `Defaults`), freeing space.
+
+### Fixed
+- Forced black background and light default foreground colours inside the application so the UI remains legible when the terminal or desktop uses a light-mode theme.
+
 ## [0.8.0]
 
 ### Added

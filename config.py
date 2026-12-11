@@ -37,7 +37,34 @@ COLOR_PALETTE: Dict[str, tuple[str, str]] = {
 }
 
 COLOR_NAMES = list(COLOR_PALETTE.keys())
-RESET_COLOR = "\033[0m"
+# Reset text attributes while keeping an explicit black background and light text
+# so the UI remains legible even when the terminal uses a light-mode theme.
+RESET_COLOR = "\033[0;48;2;0;0;0;38;2;220;225;235m"
+
+
+def get_app_version() -> str:
+    """Read the application version from pyproject.toml, falling back to package metadata."""
+    pyproject_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pyproject.toml")
+    if os.path.isfile(pyproject_path):
+        try:
+            with open(pyproject_path, "rb") as f:
+                if tomllib is not None:
+                    data = tomllib.load(f)
+                    ver = data.get("project", {}).get("version")
+                    if ver:
+                        return str(ver)
+                else:
+                    for raw_line in f.read().decode("utf-8", errors="ignore").splitlines():
+                        line = raw_line.strip()
+                        if line.startswith("version =") or line.startswith("version="):
+                            return line.split("=", 1)[1].strip().strip('"').strip("'")
+        except Exception:
+            pass
+    try:
+        from importlib.metadata import version as pkg_version
+        return pkg_version("temptop")
+    except Exception:
+        return "0.9.0"
 
 
 def resolve_color(color_spec: str) -> str:
