@@ -27,10 +27,25 @@ BRAILLE_BASE = 0x2800
 # Guide line color: sleek dark grey
 GUIDE_COLOR = "\033[38;2;75;80;92m"       # Subtle slate grey for 10°C guide lines
 GUIDE_CHAR = "┄"                          # Clean dotted dashed horizontal guide
+TIME_MARKER_CHAR = "┼"                    # Vertical time-interval intersection on top/bottom guides
 AXIS_COLOR = "\033[38;2;140;145;160m"     # Dim silver for axis text
 LABEL_COLOR = "\033[38;2;180;190;210m"    # Crisp light blue-grey for numbers
 BORDER_COLOR = "\033[38;2;90;105;130m"    # btop steel blue border
 TIME_COLOR = "\033[38;2;160;175;195m"
+
+# Time-axis vertical guideline intervals (in seconds) per plot duration (in seconds)
+TIME_MARKER_INTERVALS: Dict[int, int] = {
+    30: 5,       # 30s  -> every 5s
+    60: 10,      # 1m   -> every 10s
+    120: 30,     # 2m   -> every 30s
+    180: 30,     # 3m   -> every 30s
+    300: 60,     # 5m   -> every 1m
+    600: 120,    # 10m  -> every 2m
+    900: 300,    # 15m  -> every 5m
+    1200: 300,   # 20m  -> every 5m
+    1800: 600,   # 30m  -> every 10m
+    3600: 900,   # 1h   -> every 15m
+}
 
 
 class BraillePlotter:
@@ -266,6 +281,10 @@ class BraillePlotter:
                 cell_mask[r][c] |= BRAILLE_DOT_MAP[(dx, dy)]
                 cell_color[r][c] = col
 
+        # Precompute fixed background vertical time-marker columns for top & bottom guide lines
+        marker_cols = self._get_time_marker_columns(plot_width, duration_seconds)
+        top_bottom_rows = {min(guide_rows.keys()), max(guide_rows.keys())} if guide_rows else set()
+
         # Assemble formatted rows with guide markers on both left and right sides
         rows: List[str] = []
         for r in range(plot_height):
@@ -294,7 +313,10 @@ class BraillePlotter:
                     if current_active_color != GUIDE_COLOR:
                         line_parts.append(GUIDE_COLOR)
                         current_active_color = GUIDE_COLOR
-                    line_parts.append(GUIDE_CHAR)
+                    if r in top_bottom_rows and c in marker_cols:
+                        line_parts.append(TIME_MARKER_CHAR)
+                    else:
+                        line_parts.append(GUIDE_CHAR)
                 else:
                     if current_active_color != "":
                         line_parts.append(RESET_COLOR)
@@ -308,3 +330,35 @@ class BraillePlotter:
             rows.append("".join(line_parts))
 
         return rows, oldest_time_str, latest_time_str
+
+    def _get_time_marker_columns(self, plot_width: int, duration_seconds: float) -> set[int]:
+        """Return fixed column indices for vertical time-interval markers on top/bottom guide lines."""
+        if plot_width < 3 or duration_seconds <= 0:
+            return set()
+
+        dur_int = int(round(duration_seconds))
+        interval = TIME_MARKER_INTERVALS.get(dur_int)
+        if interval is None:
+            if dur_int < 60:
+                interval = 5
+            elif dur_int <= 180:
+                interval = 30
+            elif dur_int <= 600:
+                interval = 60
+            elif dur_int <= 1800:
+                interval = 300
+            else:
+                interval = 900
+
+        if interval <= 0 or interval >= duration_seconds:
+            return set()
+
+        cols: set[int] = set()
+        t = float(interval)
+        while t < duration_seconds - 1e-6:
+            frac = t / duration_seconds
+            col = int(round(frac * (plot_width - 1)))
+            if 0 < col < plot_width - 1:
+                cols.add(col)
+            t += interval
+        return cols

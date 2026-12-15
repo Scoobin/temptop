@@ -4,16 +4,16 @@
 
 ```
 ╭─ temptop ───────────────────────────────────┤ Rate: 2000ms [+/-] ├─┤ Time: 5m [</>] ├─╮
-│ 65°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
+│ 65°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 │ 60°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄⣀⣀⣀⣀⠤⠤⠤⠔⠒⠒⠒⠉⠉⠉┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 │ 50°C┤┄┄┄┄⢀⣀⣀⣀⠤⠤⠤⠔⠒⠒⠊⠉⠉⠉┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 │ 40°C┤⠒⠊⠉⠉⠁┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
-│ 35°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
+│ 35°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 ├─ 09:35:16 ────────────────────────────────────────────────────────── 09:40:16 [5m] ─┤
 │     [1] ● CPU (Tctl)      60.0° M:64°     [3] ● GPU (RTX 3060)  52.0° M:55°    │
 │     [2] ● NVMe (Overall)  41.0° M:44°     [4] ● Motherboard     64.0° M:66°    │
 │                                                                                    │
-╰─ [1-9] Toggle  [+/-] Rate  [</>] Time  Sensors  Pause  Ctrl+Defaults  Help  Quit ──╯
+╰───────────────────── [1-9] Toggle  Sensors  Pause  Help  Quit ─────────────────────╯
 ```
 
 ---
@@ -27,8 +27,9 @@
 - **Dynamic Temperature Range & Half-Height 5° Segments**:
   - Graph Y-axis strictly bounds to currently displayed graph dots, automatically removing unused 10° ranges at the top and bottom.
   - Renders a clean half-height 5° segment at the bottom (e.g. 25°C, 35°C) and/or top (e.g. 65°C, 75°C, 85°C) whenever dots sit within those ranges.
-- **Configurable Time Horizons**:
+- **Configurable Time Horizons & Vertical Time Guidelines**:
   - 10 selectable plot durations: **30s, 1m, 2m, 3m, 5m, 10m, 15m, 20m, 30m, and 60m**.
+  - Subtle vertical time-interval markers (`┼`) along the top and bottom temperature lines scale automatically with the selected plot window (`5s` up to `15m` intervals).
 - **Accurate Time Range Tracking**:
   - Bottom-left shows the exact timestamp when the oldest visible data point was sampled.
   - Bottom-right shows the latest timestamp and active window duration (e.g. `[20m]`).
@@ -41,7 +42,7 @@
 - **Full-Featured Sensor Settings (`S` or `Enter`)**:
   - Seamless navigation with `Up`/`Down`, `k`/`j`, `PageUp`/`PageDown`, and `Home`/`End`.
   - Live graph display freezes cleanly while modals are open; upon exiting, graph refreshes with all background data gathered while in the menu.
-  - Rename sensors, toggle visibility, adjust alarm thresholds with indicators, and cycle colors.
+  - Rename sensors (including Compose key / UTF-8 characters such as `½`, `¼`), toggle visibility, adjust alarm thresholds with indicators, and cycle colors.
 - **Audible & Visual Alarms**:
   - Optional terminal bell (`\a`) and alert header banner when any sensor exceeds its threshold.
 - **Configuration File**:
@@ -120,9 +121,8 @@ Options:
 | `1` – `9` | **Toggle Sensor**: Immediately show/hide sensors 1 through 9 |
 | `+` / `-` | **Sample Frequency**: Increase / decrease sample interval by 250ms (down to 100ms) |
 | `>` / `<` (or `w` / `W`) | **Plot Duration**: Cycle plot time window (30s, 1m, 2m, 3m, 5m, 10m, 15m, 20m, 30m, 60m) |
-| `S` or `Enter` | **Sensor Settings**: Open interactive menu to rename sensors, toggle alarms, edit thresholds, and change colors |
+| `S` or `Enter` | **Sensor Settings**: Open interactive menu to rename sensors, toggle alarms, edit thresholds, change colors, and reset defaults |
 | `P` | **Pause / Resume**: Freeze live graph plotting for inspection |
-| `Ctrl+D` | **Reset Defaults**: Prompt to reset all settings, names, colors, and alarms to factory defaults |
 | `H` or `?` | **Help**: View keyboard shortcut overlay |
 | `Q` or `Esc` | **Quit**: Exit application cleanly (current settings are auto-saved) |
 
@@ -135,12 +135,13 @@ When inside Sensor Settings:
 - `PageUp` / `PageDown`: Jump by 5 sensors
 - `Home` / `End`: Jump to first / last sensor
 - `Space`: Toggle visibility on graph
-- `E` / `R`: Rename sensor (opens interactive text entry prompt)
+- `E` / `R`: Rename sensor (opens interactive text entry prompt; supports Compose key / UTF-8 symbols like `½`, `¼`)
 - `Backspace`: Revert sensor name back to default hardware name
 - `A`: Toggle threshold alarm on/off
 - `+` / `-` (`Right` / `Left`): Adjust alarm threshold temperature (±1°C)
 - `C`: Cycle line color through the 16-color palette
 - `W` / `S`: Change display order of sensors
+- `Ctrl+D`: Reset all settings, names, colors, and alarms to factory defaults (with confirmation prompt)
 - `Enter` / `Esc` / `Q`: Close settings and return to graph
 
 ---

@@ -92,6 +92,7 @@ class TerminalManager:
     def __init__(self):
         self.old_settings = None
         self.is_raw = False
+        self._pending_raw = bytearray()
 
     def enter(self):
         if sys.stdin.isatty():
@@ -126,55 +127,109 @@ class TerminalManager:
             return None
 
         fd = sys.stdin.fileno()
-        r, _, _ = select.select([fd], [], [], timeout)
-        if not r:
-            return None
+        if not self._pending_raw:
+            r, _, _ = select.select([fd], [], [], timeout)
+            if not r:
+                return None
 
-        try:
-            # Read all available bytes at once (up to 32) to capture full
-            # escape sequences in a single read, avoiding buffering splits.
-            raw = os.read(fd, 32)
-        except Exception:
-            return None
-
-        if not raw:
-            return None
-
-        # Parse the first key/sequence from the raw bytes
-        return self._parse_raw_key(raw)
-
-    def _parse_raw_key(self, raw: bytes) -> Optional[str]:
-        """Parse raw bytes into a single key name string."""
-        if not raw:
-            return None
-
-        if raw[0:1] != b'\x1b':
-            # Not an escape sequence — return the character
-            ch = raw[0:1]
-            if ch == b'\r' or ch == b'\n':
-                return "\n"
             try:
-                return ch.decode('utf-8', errors='ignore') or None
+                # Read all available bytes at once (up to 64) to capture full
+                # escape sequences or multi-byte UTF-8 (e.g. Compose key) in one read.
+                raw = os.read(fd, 64)
             except Exception:
                 return None
 
-        # Escape byte — check what follows
+            if not raw:
+                return None
+            self._pending_raw.extend(raw)
+
+        return self._pop_next_key(fd)
+
+    def _utf8_seq_len(self, b0: int) -> int:
+        """Return expected byte length of a UTF-8 sequence starting with b0, or 1 if invalid."""
+        if b0 < 0x80:
+            return 1
+        if 0xC2 <= b0 <= 0xDF:
+            return 2
+        if 0xE0 <= b0 <= 0xEF:
+            return 3
+        if 0xF0 <= b0 <= 0xF4:
+            return 4
+        return 1
+
+    def _pop_next_key(self, fd: Optional[int] = None) -> Optional[str]:
+        """Consume and parse the next keypress or UTF-8 character from _pending_raw."""
+        if not self._pending_raw:
+            return None
+
+        b0 = self._pending_raw[0]
+        if b0 != 0x1B:
+            if b0 in (0x0D, 0x0A):
+                del self._pending_raw[0]
+                return "\n"
+            if b0 < 0x80:
+                del self._pending_raw[0]
+                return chr(b0)
+
+            seq_len = self._utf8_seq_len(b0)
+            if seq_len == 1:
+                del self._pending_raw[0]
+                return None
+
+            if len(self._pending_raw) < seq_len and fd is not None:
+                r, _, _ = select.select([fd], [], [], 0.02)
+                if r:
+                    try:
+                        more = os.read(fd, 32)
+                        if more:
+                            self._pending_raw.extend(more)
+                    except Exception:
+                        pass
+
+            if len(self._pending_raw) < seq_len:
+                del self._pending_raw[0]
+                return None
+
+            chunk = bytes(self._pending_raw[:seq_len])
+            del self._pending_raw[:seq_len]
+            try:
+                return chunk.decode("utf-8", errors="strict") or None
+            except UnicodeDecodeError:
+                return None
+
+        key_name, consumed = self._parse_escape_seq(bytes(self._pending_raw))
+        del self._pending_raw[:consumed]
+        return key_name
+
+    def _parse_raw_key(self, raw: bytes) -> Optional[str]:
+        """Parse raw bytes into a single key name string (supports multi-byte UTF-8 and escape sequences)."""
+        if not raw:
+            return None
+        prev = self._pending_raw
+        self._pending_raw = bytearray(raw)
+        try:
+            return self._pop_next_key(None)
+        finally:
+            self._pending_raw = prev
+
+    def _parse_escape_seq(self, raw: bytes) -> Tuple[Optional[str], int]:
+        """Parse an escape sequence starting at raw[0] == 0x1b, returning (key_name, consumed_bytes)."""
         if len(raw) == 1:
-            return "ESC"
+            return "ESC", 1
 
         # CSI sequence: \x1b[ ...
         if raw[1:2] == b'[':
             if len(raw) < 3:
-                return "ESC"
+                return "ESC", 1
 
             # Handle Linux console format: \x1b[[A
             if raw[2:3] == b'[' and len(raw) >= 4:
                 c = raw[3:4]
-                if c == b'A': return "UP"
-                if c == b'B': return "DOWN"
-                if c == b'C': return "RIGHT"
-                if c == b'D': return "LEFT"
-                return "ESC"
+                if c == b'A': return "UP", 4
+                if c == b'B': return "DOWN", 4
+                if c == b'C': return "RIGHT", 4
+                if c == b'D': return "LEFT", 4
+                return "ESC", 4
 
             # Standard CSI: collect parameter bytes then final byte
             i = 2
@@ -182,48 +237,49 @@ class TerminalManager:
                 i += 1
 
             if i >= len(raw):
-                return "ESC"
+                return "ESC", len(raw)
 
             final = raw[i:i+1]
             params = raw[2:i].decode('ascii', errors='ignore')
+            consumed = i + 1
 
-            if final == b'A': return "UP"
-            if final == b'B': return "DOWN"
-            if final == b'C': return "RIGHT"
-            if final == b'D': return "LEFT"
-            if final == b'H': return "HOME"
-            if final == b'F': return "END"
+            if final == b'A': return "UP", consumed
+            if final == b'B': return "DOWN", consumed
+            if final == b'C': return "RIGHT", consumed
+            if final == b'D': return "LEFT", consumed
+            if final == b'H': return "HOME", consumed
+            if final == b'F': return "END", consumed
             if final == b'~':
-                if params.startswith('5'): return "PAGE_UP"
-                if params.startswith('6'): return "PAGE_DOWN"
-                if params in ('1', '7'):   return "HOME"
-                if params in ('4', '8'):   return "END"
-                if params == '3':          return "DELETE"
-                if params == '2':          return "INSERT"
-                return f"FN_{params}"
-            return "ESC"
+                if params.startswith('5'): return "PAGE_UP", consumed
+                if params.startswith('6'): return "PAGE_DOWN", consumed
+                if params in ('1', '7'):   return "HOME", consumed
+                if params in ('4', '8'):   return "END", consumed
+                if params == '3':          return "DELETE", consumed
+                if params == '2':          return "INSERT", consumed
+                return f"FN_{params}", consumed
+            return "ESC", consumed
 
         # SS3 sequence: \x1bO ...
         if raw[1:2] == b'O':
             if len(raw) < 3:
-                return "ESC"
+                return "ESC", 1
             c = raw[2:3]
-            if c == b'A': return "UP"
-            if c == b'B': return "DOWN"
-            if c == b'C': return "RIGHT"
-            if c == b'D': return "LEFT"
-            if c == b'H': return "HOME"
-            if c == b'F': return "END"
-            return "ESC"
+            if c == b'A': return "UP", 3
+            if c == b'B': return "DOWN", 3
+            if c == b'C': return "RIGHT", 3
+            if c == b'D': return "LEFT", 3
+            if c == b'H': return "HOME", 3
+            if c == b'F': return "END", 3
+            return "ESC", 3
 
         # VT52 cursor keys: \x1bA, \x1bB, etc.
         c = raw[1:2]
-        if c == b'A': return "UP"
-        if c == b'B': return "DOWN"
-        if c == b'C': return "RIGHT"
-        if c == b'D': return "LEFT"
+        if c == b'A': return "UP", 2
+        if c == b'B': return "DOWN", 2
+        if c == b'C': return "RIGHT", 2
+        if c == b'D': return "LEFT", 2
 
-        return "ESC"
+        return "ESC", 1
 
 
 class TempTopApp:
@@ -386,10 +442,6 @@ class TempTopApp:
         elif key in ("h", "H", "?"):
             self.ui_mode = "HELP"
 
-        # Reset defaults: Ctrl+D (\x04)
-        elif key == "\x04":
-            self.ui_mode = "CONFIRM_RESET"
-
     def _handle_device_manager_key(self, key: str):
         seen_ids = set()
         dev_list = []
@@ -489,8 +541,8 @@ class TempTopApp:
         elif key in ("\x7f", "\x08"):
             # Backspace
             self.rename_buffer = self.rename_buffer[:-1]
-        elif len(key) == 1 and 32 <= ord(key) <= 126:
-            # Printable character
+        elif len(key) == 1 and ord(key) >= 32 and ord(key) != 127 and key.isprintable():
+            # Printable character (supports Compose key / multi-byte UTF-8 such as ½, ¼)
             if len(self.rename_buffer) < 40:
                 self.rename_buffer += key
 
@@ -500,7 +552,7 @@ class TempTopApp:
             self.ui_mode = "NORMAL"
             self.needs_full_redraw = True
         elif key in ("n", "N", "ESC", "q"):
-            self.ui_mode = "NORMAL"
+            self.ui_mode = "DEVICE_MANAGER"
             self.needs_full_redraw = True
 
     def _handle_help_key(self, key: str):
@@ -616,9 +668,9 @@ class TempTopApp:
             title_section = f"{C_BORDER}╭─ {app_title}{C_BORDER} ─"
 
         if cols >= 80:
-            ctrl_section = f"┤ Rate: {C_TEXT}{rate_ms}ms{C_DIM} [+/-]{C_BORDER} ├─┤ Time: {C_TEXT}{window_fmt}{C_DIM} [</>]{C_BORDER} ├─╮{RESET_COLOR}"
+            ctrl_section = f"{C_BORDER}┤ Rate: {C_TEXT}{rate_ms}ms{C_KEY} [+/-]{C_BORDER} ├─┤ Time: {C_TEXT}{window_fmt}{C_KEY} [</>]{C_BORDER} ├─╮{RESET_COLOR}"
         else:
-            ctrl_section = f"┤ {C_TEXT}{rate_ms}ms{C_BORDER} ├─┤ {C_TEXT}{window_fmt}{C_BORDER} ├─╮{RESET_COLOR}"
+            ctrl_section = f"{C_BORDER}┤ {C_TEXT}{rate_ms}ms{C_BORDER} ├─┤ {C_TEXT}{window_fmt}{C_BORDER} ├─╮{RESET_COLOR}"
         
         vis_title = visible_len(title_section)
         vis_ctrl = visible_len(ctrl_section)
@@ -785,31 +837,18 @@ class TempTopApp:
 
     def _render_footer(self, cols: int) -> str:
         """Render bottom status line with keyboard shortcuts tailored to width, horizontally centered."""
-        if cols >= 85:
+        if cols >= 46:
             shortcuts = (
                 f" {C_KEY}[1-9]{C_TEXT} Toggle  "
-                f"{C_KEY}[+/-]{C_TEXT} Rate  "
-                f"{C_KEY}[</>]{C_TEXT} Time  "
                 f"{C_KEY}S{C_TEXT}ensors  "
                 f"{C_KEY}P{C_TEXT}ause  "
-                f"{C_KEY}Ctrl+D{C_TEXT}efaults  "
                 f"{C_KEY}H{C_TEXT}elp  "
-                f"{C_KEY}Q{C_TEXT}uit {RESET_COLOR}"
-            )
-        elif cols >= 70:
-            shortcuts = (
-                f" {C_KEY}[1-9]{C_TEXT} Toggle  "
-                f"{C_KEY}[+/-]{C_TEXT} Rate  "
-                f"{C_KEY}[</>]{C_TEXT} Time  "
-                f"{C_KEY}S{C_TEXT}ensors  "
-                f"{C_KEY}Ctrl+D{C_TEXT}efaults  "
                 f"{C_KEY}Q{C_TEXT}uit {RESET_COLOR}"
             )
         else:
             shortcuts = (
                 f" {C_KEY}[1-9]{C_TEXT} Toggle  "
                 f"{C_KEY}S{C_TEXT}ensors  "
-                f"{C_KEY}Ctrl+D{C_TEXT}efaults  "
                 f"{C_KEY}Q{C_TEXT}uit {RESET_COLOR}"
             )
 
@@ -977,7 +1016,6 @@ class TempTopApp:
             f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}> / <{RESET_COLOR}       : Increase/decrease plot time window (30s..60m)', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
             f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}S / Enter{RESET_COLOR}   : Open Sensor Settings (rename, alarms, colors)', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
             f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}P{RESET_COLOR}           : Pause or resume live graph updates', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}Ctrl+D{RESET_COLOR}      : Reset ALL settings and names to factory defaults', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
             f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}Q / Esc{RESET_COLOR}     : Quit application', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
             f"{C_MODAL_BORDER}│{RESET_COLOR}{' ' * inner_w}{C_MODAL_BORDER}│{RESET_COLOR}",
             f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  ' + cfg_msg, inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}",

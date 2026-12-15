@@ -26,7 +26,7 @@ from config import Config, DEFAULT_CONFIG_PATH
 from sensors import SensorManager
 from ui import TempTopApp
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 
 def list_sensors(config_path: str = None):
@@ -53,9 +53,8 @@ Keybindings inside Temp Top:
   1 - 9         Toggle individual sensors on/off the graph
   + / -         Increase / decrease sample frequency (250ms steps, down to 100ms)
   > / < (w/W)   Increase / decrease graphed plot time window (30s to 60m)
-  S / Enter     Open Sensor Settings (rename sensors, toggle alarms, change colors)
+  S / Enter     Open Sensor Settings (rename, alarms, colors, Ctrl+D reset)
   P             Pause / resume graph plotting
-  Ctrl+D        Reset all settings, colors, and device names to factory defaults
   H / ?         Help screen
   Q / Esc       Quit
         """,

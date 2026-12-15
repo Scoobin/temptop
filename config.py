@@ -64,7 +64,7 @@ def get_app_version() -> str:
         from importlib.metadata import version as pkg_version
         return pkg_version("temptop")
     except Exception:
-        return "0.9.0"
+        return "0.10.0"
 
 
 def resolve_color(color_spec: str) -> str:

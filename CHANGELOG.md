@@ -2,6 +2,20 @@
 # Terminal temperature monitoring program by Scoobin.
 
 
+## [0.10.0]
+
+### Added
+- Subtle vertical time-interval guideline markers (`┼`) along the top and bottom horizontal temperature lines, adapting to the active plot duration.
+- Support for Compose key and multi-byte UTF-8 characters (such as `½`, `¼`) when renaming sensors.
+
+### Changed
+- Coloured `[+/-]` and `[</>]` in the top-right header border to match the key-bind highlight colour.
+- Restricted `Ctrl+D` (Reset Defaults) to the Sensor Settings (`S`) screen only; removed it from the main screen and Help screen.
+
+### Removed
+- Removed `[+/-] Rate` and `[</>] Time` from the bottom controls bar (kept in the top-right header and Help screen).
+
+
 ## [0.9.0]
 
 ### Added
