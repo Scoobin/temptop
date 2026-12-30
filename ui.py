@@ -16,7 +16,16 @@ import re
 import unicodedata
 from typing import Optional, List, Dict, Tuple, Any
 
-from config import Config, COLOR_NAMES, COLOR_PALETTE, resolve_color, RESET_COLOR, get_app_version
+from config import (
+    Config,
+    COLOR_NAMES,
+    COLOR_PALETTE,
+    ACTIVE_THEME,
+    THEME_NAMES,
+    THEME_DEFINITIONS,
+    resolve_color,
+    get_app_version,
+)
 from sensors import SensorManager, SensorDevice
 from plotter import BraillePlotter
 
@@ -68,25 +77,6 @@ def truncate_visible(s: str, max_width: int) -> str:
     return "".join(truncated) + "…"
 
 
-# UI Colors
-C_BORDER = "\033[38;2;85;105;135m"      # Steel blue btop border
-C_TITLE = "\033[1;38;2;0;229;255m"      # Bright cyan title
-C_SECTION = "\033[1;38;2;170;190;220m"  # Section headers
-C_TEXT = "\033[38;2;220;225;235m"       # Normal crisp text
-C_DIM = "\033[38;2;120;130;145m"        # Dim grey
-C_HIGHLIGHT = "\033[1;38;2;255;203;107m"# Amber highlight
-C_KEY = "\033[1;38;2;130;170;255m"      # Key shortcut highlight
-C_ALARM_WARN = "\033[1;38;2;255;83;112m"# Bright red/coral alarm
-C_MODAL_BG = "\033[48;2;25;30;40m"      # Modal background
-C_MODAL_SEL = "\033[48;2;50;65;90m"     # Modal selected row
-C_MODAL_BORDER = "\033[38;2;130;170;255m"
-C_CURR_TEMP = "\033[1;38;2;255;140;0m"   # Bright orange for current temperature
-C_MAX_TEMP = "\033[38;2;205;40;40m"     # Red slightly darker than bright red for Max temp
-C_TITLE_TOP = "\033[1;38;2;255;140;0m"   # Bright orange for 'top' in temptop
-C_PAUSED = "\033[1;38;2;255;235;59m"     # Yellow font CAPS for PAUSED announcement
-C_MODAL_FG_RESET = "\033[22;38;2;220;225;235m"  # Reset bold & restore light fg keeping modal bg
-
-
 class TerminalManager:
     """Handles raw terminal mode, cursor visibility, screen buffer, and input."""
     def __init__(self):
@@ -99,8 +89,8 @@ class TerminalManager:
             self.old_settings = termios.tcgetattr(sys.stdin)
             tty.setcbreak(sys.stdin.fileno())
             self.is_raw = True
-        # Alternate screen buffer, hide cursor, set black background, clear
-        sys.stdout.write(f"\033[?1049h\033[?25l{RESET_COLOR}\033[2J")
+        # Alternate screen buffer, hide cursor, set active theme background, clear
+        sys.stdout.write(f"\033[?1049h\033[?25l{ACTIVE_THEME.reset}\033[2J")
         sys.stdout.flush()
 
     def exit(self):
@@ -294,11 +284,13 @@ class TempTopApp:
         self.running = False
         self.needs_full_redraw = True
 
-        # UI Modes: "NORMAL", "DEVICE_MANAGER", "RENAME_PROMPT", "CONFIRM_RESET", "HELP"
+        # UI Modes: "NORMAL", "DEVICE_MANAGER", "THEME_SELECTOR", "RENAME_PROMPT", "CONFIRM_RESET", "HELP"
         self.ui_mode = "NORMAL"
 
-        # Device manager state
+        # Device manager & theme selector state
         self.selected_dev_index = 0
+        curr_theme = self.config.get_theme()
+        self.selected_theme_index = THEME_NAMES.index(curr_theme) if curr_theme in THEME_NAMES else 0
         self.rename_buffer = ""
 
         # Available time durations for quick switching: [30s, 1m, 2m, 3m, 5m, 10m, 15m, 20m, 30m, 60m]
@@ -369,6 +361,8 @@ class TempTopApp:
             self._handle_normal_key(key)
         elif self.ui_mode == "DEVICE_MANAGER":
             self._handle_device_manager_key(key)
+        elif self.ui_mode == "THEME_SELECTOR":
+            self._handle_theme_selector_key(key)
         elif self.ui_mode == "RENAME_PROMPT":
             self._handle_rename_key(key)
         elif self.ui_mode == "CONFIRM_RESET":
@@ -378,7 +372,7 @@ class TempTopApp:
         return True
 
     def _handle_normal_key(self, key: str):
-        key_devs = [d for d in self.sensor_mgr.devices.values() if d.enabled]
+        key_devs = [d for d in self.sensor_mgr.get_devices_snapshot() if d.enabled]
 
         if key in ("q", "Q"):
             self.running = False
@@ -443,12 +437,7 @@ class TempTopApp:
             self.ui_mode = "HELP"
 
     def _handle_device_manager_key(self, key: str):
-        seen_ids = set()
-        dev_list = []
-        for d in self.sensor_mgr.devices.values():
-            if d.device_id not in seen_ids:
-                seen_ids.add(d.device_id)
-                dev_list.append(d)
+        dev_list = self.sensor_mgr.get_devices_snapshot()
 
         if not dev_list:
             if key in ("ESC", "q", "Q", "\n", "\r"):
@@ -512,17 +501,33 @@ class TempTopApp:
             # Move sensor down in display order
             if self.sensor_mgr.move_sensor(curr_dev.device_id, +1):
                 self.selected_dev_index = min(len(dev_list) - 1, self.selected_dev_index + 1)
+        elif key in ("t", "T"):
+            # Open theme selector
+            curr_theme = self.config.get_theme()
+            self.selected_theme_index = THEME_NAMES.index(curr_theme) if curr_theme in THEME_NAMES else 0
+            self.ui_mode = "THEME_SELECTOR"
+            self.needs_full_redraw = True
         elif key == "\x04":
             # Reset all defaults (Ctrl+D)
             self.ui_mode = "CONFIRM_RESET"
 
+    def _handle_theme_selector_key(self, key: str):
+        if key == "UP":
+            self.selected_theme_index = (self.selected_theme_index - 1) % len(THEME_NAMES)
+            self.config.set_theme(THEME_NAMES[self.selected_theme_index])
+            self.config.save()
+            self.needs_full_redraw = True
+        elif key == "DOWN":
+            self.selected_theme_index = (self.selected_theme_index + 1) % len(THEME_NAMES)
+            self.config.set_theme(THEME_NAMES[self.selected_theme_index])
+            self.config.save()
+            self.needs_full_redraw = True
+        elif key == "ESC":
+            self.ui_mode = "DEVICE_MANAGER"
+            self.needs_full_redraw = True
+
     def _handle_rename_key(self, key: str):
-        seen_ids = set()
-        dev_list = []
-        for d in self.sensor_mgr.devices.values():
-            if d.device_id not in seen_ids:
-                seen_ids.add(d.device_id)
-                dev_list.append(d)
+        dev_list = self.sensor_mgr.get_devices_snapshot()
 
         if not dev_list:
             self.ui_mode = "NORMAL"
@@ -549,6 +554,7 @@ class TempTopApp:
     def _handle_confirm_reset_key(self, key: str):
         if key in ("y", "Y"):
             self.sensor_mgr.reset_all_defaults()
+            self.selected_theme_index = 0
             self.ui_mode = "NORMAL"
             self.needs_full_redraw = True
         elif key in ("n", "N", "ESC", "q"):
@@ -563,12 +569,13 @@ class TempTopApp:
 
     def _render(self):
         """Render the complete screen buffer and flush."""
+        t = ACTIVE_THEME
         cols = self.cols
         lines = self.lines
 
         if cols < 40 or lines < 12:
             msg = "Terminal window too small! Please enlarge."
-            sys.stdout.write(f"\033[H{RESET_COLOR}\033[2J{msg}")
+            sys.stdout.write(f"\033[H{t.reset}\033[2J{msg}")
             sys.stdout.flush()
             return
 
@@ -580,14 +587,7 @@ class TempTopApp:
         # Determine layout heights:
         # Title bar: 1 line
         # Sensor Key Guide at bottom: lines depending on sensor count and terminal height
-        dev_list = list(self.sensor_mgr.devices.values())
-        # Deduplicate sensors by device_id
-        seen_ids = set()
-        unique_devs: List[SensorDevice] = []
-        for dev in dev_list:
-            if dev.device_id not in seen_ids:
-                seen_ids.add(dev.device_id)
-                unique_devs.append(dev)
+        unique_devs = self.sensor_mgr.get_devices_snapshot()
 
         # For the sensor key, only show enabled sensors (saves vertical space)
         key_devs = [dev for dev in unique_devs if dev.enabled]
@@ -615,7 +615,7 @@ class TempTopApp:
         )
 
         for row in plot_rows:
-            frame.append(f"{C_BORDER}│{RESET_COLOR}{row}{C_BORDER}│{RESET_COLOR}")
+            frame.append(f"{t.border}│{t.reset}{row}{t.border}│{t.reset}")
 
         # 3. Divider Row with Bottom Time Labels
         frame.append(self._render_time_divider(cols, oldest_str, latest_str, duration))
@@ -623,10 +623,10 @@ class TempTopApp:
         # 4. Sensor Key Guide Area (only displays enabled sensors)
         sensor_key_rows = self._render_sensor_key(cols, key_lines_needed, key_devs)
         for skr in sensor_key_rows:
-            frame.append(f"{C_BORDER}│{RESET_COLOR}{skr}{C_BORDER}│{RESET_COLOR}")
+            frame.append(f"{t.border}│{t.reset}{skr}{t.border}│{t.reset}")
 
         # Blank line between the sensor device list and the bottom line controls to declutter the UI
-        frame.append(f"{C_BORDER}│{RESET_COLOR}{' ' * (cols - 2)}{C_BORDER}│{RESET_COLOR}")
+        frame.append(f"{t.border}│{t.reset}{' ' * (cols - 2)}{t.border}│{t.reset}")
 
         # 5. Footer Line
         frame.append(self._render_footer(cols))
@@ -634,6 +634,8 @@ class TempTopApp:
         # Overlay Modals if active
         if self.ui_mode == "DEVICE_MANAGER":
             self._apply_modal(frame, self._create_device_manager_modal(cols, lines))
+        elif self.ui_mode == "THEME_SELECTOR":
+            self._apply_modal(frame, self._create_theme_selector_modal(cols, lines))
         elif self.ui_mode == "RENAME_PROMPT":
             self._apply_modal(frame, self._create_rename_modal(cols, lines))
         elif self.ui_mode == "CONFIRM_RESET":
@@ -642,35 +644,37 @@ class TempTopApp:
             self._apply_modal(frame, self._create_help_modal(cols, lines))
 
         # Write whole screen buffer in one shot
-        clear_seq = f"{RESET_COLOR}\033[2J" if self.needs_full_redraw else ""
-        output = f"{clear_seq}\033[H{RESET_COLOR}" + "\n".join(frame[:lines])
+        clear_seq = f"{t.reset}\033[2J" if self.needs_full_redraw else ""
+        output = f"{clear_seq}\033[H{t.reset}" + "\n".join(frame[:lines])
         sys.stdout.write(output)
         sys.stdout.flush()
 
     def _render_header(self, cols: int) -> str:
         """Render top btop-style title bar with exact visible width == cols."""
+        t = ACTIVE_THEME
         rate_ms = self.config.get_update_frequency_ms()
         window_sec = self.config.get_plot_time_seconds()
         window_fmt = self._format_duration(window_sec)
 
-        # Application title: 'temp' in cyan, 'top' in orange
-        app_title = f"{C_TITLE}temp{C_TITLE_TOP}top"
+        # Application title: 'temp' and 'top'
+        app_title = f"{t.title}temp{t.title_top}top"
 
         # Check for alarm alert
-        if self.sensor_mgr.is_alarm_active and self.sensor_mgr.alarming_devices:
-            first_alarm = self.sensor_mgr.alarming_devices[0]
+        alarming = list(self.sensor_mgr.alarming_devices)
+        if self.sensor_mgr.is_alarm_active and alarming:
+            first_alarm = alarming[0]
             alarm_str = f" ⚠️  ALARM: {first_alarm.display_name} @ {first_alarm.current_temp:.1f}°C (>{first_alarm.alarm_threshold:.1f}°C) "
-            paused_str = f" ─┤ {C_PAUSED}PAUSED{C_ALARM_WARN} ├" if self.sensor_mgr.paused else ""
-            title_section = f"{C_ALARM_WARN}╭─ [{app_title}{C_ALARM_WARN}]{paused_str} ─{alarm_str}"
+            paused_str = f" ─┤ {t.paused}PAUSED{t.alarm} ├" if self.sensor_mgr.paused else ""
+            title_section = f"{t.alarm}╭─ [{app_title}{t.alarm}]{paused_str} ─{alarm_str}"
         elif self.sensor_mgr.paused:
-            title_section = f"{C_BORDER}╭─ {app_title}{C_BORDER} ─┤ {C_PAUSED}PAUSED{C_BORDER} ├"
+            title_section = f"{t.border}╭─ {app_title}{t.border} ─┤ {t.paused}PAUSED{t.border} ├"
         else:
-            title_section = f"{C_BORDER}╭─ {app_title}{C_BORDER} ─"
+            title_section = f"{t.border}╭─ {app_title}{t.border} ─"
 
         if cols >= 80:
-            ctrl_section = f"{C_BORDER}┤ Rate: {C_TEXT}{rate_ms}ms{C_KEY} [+/-]{C_BORDER} ├─┤ Time: {C_TEXT}{window_fmt}{C_KEY} [</>]{C_BORDER} ├─╮{RESET_COLOR}"
+            ctrl_section = f"{t.border}┤ Rate: {t.key}- {t.text}{rate_ms}ms {t.key}+{t.border} ├─┤ Time: {t.key}< {t.text}{window_fmt} {t.key}>{t.border} ├─╮{t.reset}"
         else:
-            ctrl_section = f"{C_BORDER}┤ {C_TEXT}{rate_ms}ms{C_BORDER} ├─┤ {C_TEXT}{window_fmt}{C_BORDER} ├─╮{RESET_COLOR}"
+            ctrl_section = f"{t.border}┤ {t.text}{rate_ms}ms{t.border} ├─┤ {t.text}{window_fmt}{t.border} ├─╮{t.reset}"
         
         vis_title = visible_len(title_section)
         vis_ctrl = visible_len(ctrl_section)
@@ -682,7 +686,7 @@ class TempTopApp:
             # Fallback if narrow
             left_part = f"{title_section}"
             dashes = max(1, cols - visible_len(left_part) - 1)
-            return f"{left_part}{'─' * dashes}╮{RESET_COLOR}"
+            return f"{left_part}{'─' * dashes}╮{t.reset}"
 
     def _render_time_divider(self, cols: int, oldest_str: str, latest_str: str, duration_sec: int) -> str:
         """
@@ -692,6 +696,7 @@ class TempTopApp:
         - Far-right end: length of time currently being measured
         Exact visible width == cols.
         """
+        t = ACTIVE_THEME
         dur_str = f"[{self._format_duration(duration_sec)}]"
         left_str = f" {oldest_str} "
         right_str = f" {latest_str} {dur_str} "
@@ -704,7 +709,7 @@ class TempTopApp:
             dashes_needed = max(0, inner_w - (visible_len(left_str) + visible_len(right_str)))
 
         middle_dashes = "─" * dashes_needed
-        return f"{C_BORDER}├{RESET_COLOR}{C_TEXT}{left_str}{C_BORDER}{middle_dashes}{C_TEXT}{right_str}{C_BORDER}┤{RESET_COLOR}"
+        return f"{t.border}├{t.reset}{t.text}{left_str}{t.border}{middle_dashes}{t.text}{right_str}{t.border}┤{t.reset}"
 
     def _calculate_sensor_key_height(self, dev_list: List[SensorDevice], cols: int) -> int:
         """Calculate how many lines the sensor key table needs."""
@@ -765,6 +770,7 @@ class TempTopApp:
 
     def _render_sensor_key(self, cols: int, max_rows: int, dev_list: List[SensorDevice]) -> List[str]:
         """Render multi-column sensor key with compact name-to-temp spacing and centered full-width column gaps."""
+        t = ACTIVE_THEME
         inner_w = cols - 2
 
         # Remove duplicates while preserving order
@@ -811,8 +817,8 @@ class TempTopApp:
                     dev = unique_devs[idx]
                     hotkey = f"{idx + 1}" if idx < 9 else " "
                     color_code = dev.get_color_code()
-                    bullet = f"{color_code}●{RESET_COLOR}" if dev.enabled else f"{C_DIM}○{RESET_COLOR}"
-                    hk_badge = f"{C_DIM}[{hotkey}]{RESET_COLOR}" if hotkey != " " else "   "
+                    bullet = f"{color_code}●{t.reset}" if dev.enabled else f"{t.dim}○{t.reset}"
+                    hk_badge = f"{t.dim}[{hotkey}]{t.reset}" if hotkey != " " else "   "
 
                     disp_name = truncate_visible(dev.display_name, name_w)
                     disp_padded = pad_visible(disp_name, name_w)
@@ -823,8 +829,8 @@ class TempTopApp:
                     max_padded = pad_visible(max_raw, max_w, align="right")
 
                     badge = (
-                        f"{hk_badge} {bullet} {C_TEXT}{disp_padded}{RESET_COLOR}  "
-                        f"{C_CURR_TEMP}{temp_padded}{RESET_COLOR} {C_MAX_TEMP}{max_padded}{RESET_COLOR}"
+                        f"{hk_badge} {bullet} {t.text}{disp_padded}{t.reset}  "
+                        f"{t.curr_temp}{temp_padded}{t.reset} {t.max_temp}{max_padded}{t.reset}"
                     )
                     row_items.append(pad_visible(truncate_visible(badge, col_w), col_w))
                 else:
@@ -837,19 +843,20 @@ class TempTopApp:
 
     def _render_footer(self, cols: int) -> str:
         """Render bottom status line with keyboard shortcuts tailored to width, horizontally centered."""
+        t = ACTIVE_THEME
         if cols >= 46:
             shortcuts = (
-                f" {C_KEY}[1-9]{C_TEXT} Toggle  "
-                f"{C_KEY}S{C_TEXT}ensors  "
-                f"{C_KEY}P{C_TEXT}ause  "
-                f"{C_KEY}H{C_TEXT}elp  "
-                f"{C_KEY}Q{C_TEXT}uit {RESET_COLOR}"
+                f" {t.key}[1-9]{t.text} Toggle  "
+                f"{t.key}S{t.text}ensors  "
+                f"{t.key}P{t.text}ause  "
+                f"{t.key}H{t.text}elp  "
+                f"{t.key}Q{t.text}uit {t.reset}"
             )
         else:
             shortcuts = (
-                f" {C_KEY}[1-9]{C_TEXT} Toggle  "
-                f"{C_KEY}S{C_TEXT}ensors  "
-                f"{C_KEY}Q{C_TEXT}uit {RESET_COLOR}"
+                f" {t.key}[1-9]{t.text} Toggle  "
+                f"{t.key}S{t.text}ensors  "
+                f"{t.key}Q{t.text}uit {t.reset}"
             )
 
         vis_sc = visible_len(shortcuts)
@@ -858,14 +865,14 @@ class TempTopApp:
             dashes_needed = inner_w - vis_sc
             left_dashes = "─" * (dashes_needed // 2)
             right_dashes = "─" * (dashes_needed - len(left_dashes))
-            return f"{C_BORDER}╰{left_dashes}{RESET_COLOR}{shortcuts}{C_BORDER}{right_dashes}╯{RESET_COLOR}"
+            return f"{t.border}╰{left_dashes}{t.reset}{shortcuts}{t.border}{right_dashes}╯{t.reset}"
         else:
             truncated = truncate_visible(shortcuts, max(0, inner_w))
             vis_tr = visible_len(truncated)
             dashes_needed = max(0, inner_w - vis_tr)
             left_dashes = "─" * (dashes_needed // 2)
             right_dashes = "─" * (dashes_needed - len(left_dashes))
-            return f"{C_BORDER}╰{left_dashes}{RESET_COLOR}{truncated}{C_BORDER}{right_dashes}╯{RESET_COLOR}"
+            return f"{t.border}╰{left_dashes}{t.reset}{truncated}{t.border}{right_dashes}╯{t.reset}"
 
     def _format_duration(self, seconds: int) -> str:
         """Format duration cleanly (e.g. 5m 00s or 30s)."""
@@ -881,18 +888,15 @@ class TempTopApp:
     # MODAL DIALOGS
     # =========================================================================
     def _modal_top_border(self, title: str, target_width: int, border_color: str, title_color: str) -> str:
+        t = ACTIVE_THEME
         lead = f"╭─ {title} ─"
         dashes = max(0, target_width - visible_len(lead) - 1)
-        return f"{border_color}╭─ {title_color}{title}{border_color} ─{'─' * dashes}╮{RESET_COLOR}"
+        return f"{border_color}╭─ {title_color}{title}{border_color} ─{'─' * dashes}╮{t.reset}"
 
     def _create_device_manager_modal(self, cols: int, lines: int) -> List[str]:
         """Create interactive Sensor Settings modal dialog with aligned columns and alarm indicators."""
-        seen_ids = set()
-        dev_list = []
-        for d in self.sensor_mgr.devices.values():
-            if d.device_id not in seen_ids:
-                seen_ids.add(d.device_id)
-                dev_list.append(d)
+        t = ACTIVE_THEME
+        dev_list = self.sensor_mgr.get_devices_snapshot()
 
         modal_w = min(74, cols - 4)
         inner_w = modal_w - 2
@@ -900,11 +904,11 @@ class TempTopApp:
 
         modal_lines: List[str] = []
         # Header
-        modal_lines.append(self._modal_top_border("Sensor Settings", modal_w, C_MODAL_BORDER, C_TITLE))
-        modal_lines.append(f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  Navigate: [↑/↓]  Toggle: [Space]  Rename: [E]  Alarm: [A]', inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}")
-        modal_lines.append(f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  Threshold: [+/-]  Color: [C]  Order: [W/S]  Reset Name: [R/Bksp]', inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}")
-        modal_lines.append(f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  Reset ALL: [Ctrl+D]  Exit: [Esc/Q]', inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}")
-        modal_lines.append(f"{C_MODAL_BORDER}├{'─' * inner_w}┤{RESET_COLOR}")
+        modal_lines.append(self._modal_top_border("Sensor Settings", modal_w, t.modal_border, t.title))
+        modal_lines.append(f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  Navigate: [↑/↓]  Toggle: [Space]  Rename: [E]  Alarm: [A]', inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}")
+        modal_lines.append(f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  Threshold: [+/-]  Color: [C]  Order: [W/S]  Reset Name: [R/Bksp]', inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}")
+        modal_lines.append(f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  Theme: [T]  Reset ALL: [Ctrl+D]  Exit: [Esc/Q]', inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}")
+        modal_lines.append(f"{t.modal_border}├{'─' * inner_w}┤{t.reset}")
 
         # Column layout widths:
         # Prefix (► / "  ") = 2, Checkbox ([✓] / [ ]) = 4, Bullet (■ ) = 2 -> 8
@@ -918,8 +922,8 @@ class TempTopApp:
         color_hdr = pad_visible("Colour", color_col_width)
         alarm_hdr = pad_visible("Alarm", alarm_col_width)
         hdr_str = f"        {name_hdr} │ {color_hdr} │ {alarm_hdr}"
-        modal_lines.append(f"{C_MODAL_BORDER}│{RESET_COLOR}{C_SECTION}{pad_visible(hdr_str, inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}")
-        modal_lines.append(f"{C_MODAL_BORDER}├{'─' * inner_w}┤{RESET_COLOR}")
+        modal_lines.append(f"{t.modal_border}│{t.reset}{t.section}{pad_visible(hdr_str, inner_w)}{t.reset}{t.modal_border}│{t.reset}")
+        modal_lines.append(f"{t.modal_border}├{'─' * inner_w}┤{t.reset}")
 
         # List rows
         list_height = max(3, modal_h - 9)
@@ -929,18 +933,18 @@ class TempTopApp:
         for i, dev in enumerate(visible_devs):
             real_idx = start_idx + i
             is_sel = (real_idx == self.selected_dev_index)
-            prefix = f"{C_HIGHLIGHT}►{C_MODAL_FG_RESET} " if is_sel else "  "
+            prefix = f"{t.highlight}►{t.modal_fg_reset} " if is_sel else "  "
 
             chk = "[✓] " if dev.enabled else "[ ] "
             color_code = dev.get_color_code()
-            bullet = f"{color_code}■{C_MODAL_FG_RESET} "
+            bullet = f"{color_code}■{t.modal_fg_reset} "
 
             # Alarm column: show bell icon and temperature when enabled, completely blank when disabled
             if dev.alarm_enabled:
                 if dev.is_alarming():
-                    alarm_icon_str = f"{C_ALARM_WARN}🔔 {dev.alarm_threshold:.0f}°C{C_MODAL_FG_RESET}"
+                    alarm_icon_str = f"{t.alarm}🔔 {dev.alarm_threshold:.0f}°C{t.modal_fg_reset}"
                 else:
-                    alarm_icon_str = f"{C_HIGHLIGHT}🔔 {dev.alarm_threshold:.0f}°C{C_MODAL_FG_RESET}"
+                    alarm_icon_str = f"{t.highlight}🔔 {dev.alarm_threshold:.0f}°C{t.modal_fg_reset}"
                 alarm_padded = pad_visible(alarm_icon_str, alarm_col_width)
             else:
                 alarm_padded = " " * alarm_col_width
@@ -953,79 +957,132 @@ class TempTopApp:
 
             row_content = f"{prefix}{chk}{bullet}{disp_padded} │ {color_padded} │ {alarm_padded}"
             row_content = truncate_visible(row_content, inner_w)
-            bg = C_MODAL_SEL if is_sel else ""
-            line_str = f"{C_MODAL_BORDER}│{RESET_COLOR}{bg}{pad_visible(row_content, inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}"
+            bg = t.modal_sel if is_sel else ""
+            line_str = f"{t.modal_border}│{t.reset}{bg}{pad_visible(row_content, inner_w)}{t.reset}{t.modal_border}│{t.reset}"
             modal_lines.append(line_str)
 
         # Fill remaining rows if any
         while len(modal_lines) < modal_h - 1:
-            modal_lines.append(f"{C_MODAL_BORDER}│{RESET_COLOR}{' ' * inner_w}{C_MODAL_BORDER}│{RESET_COLOR}")
+            modal_lines.append(f"{t.modal_border}│{t.reset}{' ' * inner_w}{t.modal_border}│{t.reset}")
 
-        modal_lines.append(f"{C_MODAL_BORDER}╰{'─' * inner_w}╯{RESET_COLOR}")
+        modal_lines.append(f"{t.modal_border}╰{'─' * inner_w}╯{t.reset}")
+        return modal_lines
+
+    def _create_theme_selector_modal(self, cols: int, lines: int) -> List[str]:
+        """Create interactive Theme Selector inside the Sensor Settings table frame."""
+        t = ACTIVE_THEME
+        modal_w = min(74, cols - 4)
+        inner_w = modal_w - 2
+        modal_h = min(len(THEME_NAMES) + 9, lines - 4)
+
+        modal_lines: List[str] = []
+        modal_lines.append(self._modal_top_border("Sensor Settings - Themes", modal_w, t.modal_border, t.title))
+        modal_lines.append(f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  Navigate: [↑/↓]  Back: [Esc]', inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}")
+        modal_lines.append(f"{t.modal_border}├{'─' * inner_w}┤{t.reset}")
+
+        mode_col_width = 10
+        # Prefix (2) + active marker (2) + name + " │ " (3) + mode_col_width
+        name_width = max(10, inner_w - (4 + 3 + mode_col_width))
+        name_hdr = pad_visible("Theme", name_width)
+        mode_hdr = pad_visible("Mode", mode_col_width)
+        hdr_str = f"    {name_hdr} │ {mode_hdr}"
+        modal_lines.append(f"{t.modal_border}│{t.reset}{t.section}{pad_visible(hdr_str, inner_w)}{t.reset}{t.modal_border}│{t.reset}")
+        modal_lines.append(f"{t.modal_border}├{'─' * inner_w}┤{t.reset}")
+
+        list_height = max(3, modal_h - 7)
+        start_idx = max(0, min(self.selected_theme_index - list_height // 2, max(0, len(THEME_NAMES) - list_height)))
+        visible_themes = THEME_NAMES[start_idx : start_idx + list_height]
+        active_name = self.config.get_theme()
+
+        for i, theme_name in enumerate(visible_themes):
+            real_idx = start_idx + i
+            is_sel = (real_idx == self.selected_theme_index)
+            is_active = (theme_name == active_name)
+            prefix = f"{t.highlight}►{t.modal_fg_reset} " if is_sel else "  "
+            dot = f"{t.key}●{t.modal_fg_reset} " if is_active else "  "
+            mode_label = "Light" if THEME_DEFINITIONS[theme_name]["is_light"] else "Dark"
+
+            name_padded = pad_visible(truncate_visible(theme_name, name_width), name_width)
+            mode_padded = pad_visible(mode_label, mode_col_width)
+
+            row_content = truncate_visible(f"{prefix}{dot}{name_padded} │ {mode_padded}", inner_w)
+            bg = t.modal_sel if is_sel else ""
+            modal_lines.append(
+                f"{t.modal_border}│{t.reset}{bg}{pad_visible(row_content, inner_w)}{t.reset}{t.modal_border}│{t.reset}"
+            )
+
+        while len(modal_lines) < modal_h - 1:
+            modal_lines.append(f"{t.modal_border}│{t.reset}{' ' * inner_w}{t.modal_border}│{t.reset}")
+
+        modal_lines.append(f"{t.modal_border}╰{'─' * inner_w}╯{t.reset}")
         return modal_lines
 
     def _create_rename_modal(self, cols: int, lines: int) -> List[str]:
         """Create prompt modal to rename a sensor."""
+        t = ACTIVE_THEME
         modal_w = min(62, cols - 4)
         inner_w = modal_w - 2
         modal_lines: List[str] = [
-            self._modal_top_border("Rename Sensor", modal_w, C_MODAL_BORDER, C_TITLE),
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{' ' * inner_w}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible('  Enter custom display name for device:', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_HIGHLIGHT}> {self.rename_buffer}█{RESET_COLOR}', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{' ' * inner_w}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  [Enter] Confirm   [Esc] Cancel', inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}╰{'─' * inner_w}╯{RESET_COLOR}",
+            self._modal_top_border("Rename Sensor", modal_w, t.modal_border, t.title),
+            f"{t.modal_border}│{t.reset}{' ' * inner_w}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible('  Enter custom display name for device:', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.highlight}> {self.rename_buffer}█{t.reset}', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{' ' * inner_w}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  [Enter] Confirm   [Esc] Cancel', inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}╰{'─' * inner_w}╯{t.reset}",
         ]
         return modal_lines
 
     def _create_confirm_reset_modal(self, cols: int, lines: int) -> List[str]:
         """Create confirmation modal to reset all settings to defaults."""
+        t = ACTIVE_THEME
         modal_w = min(60, cols - 4)
         inner_w = modal_w - 2
         modal_lines: List[str] = [
-            self._modal_top_border("Reset All Settings to Defaults", modal_w, C_ALARM_WARN, C_ALARM_WARN),
-            f"{C_ALARM_WARN}│{RESET_COLOR}{' ' * inner_w}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}│{RESET_COLOR}{pad_visible(truncate_visible('  Are you sure you want to reset all settings?', inner_w), inner_w)}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}│{RESET_COLOR}{pad_visible(truncate_visible('  This restores default names, colors, alarms,', inner_w), inner_w)}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}│{RESET_COLOR}{pad_visible(truncate_visible('  and sampling rate (2000ms).', inner_w), inner_w)}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}│{RESET_COLOR}{' ' * inner_w}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}│{RESET_COLOR}{C_HIGHLIGHT}{pad_visible(truncate_visible('  Press [Y] to confirm  |  [N] to cancel', inner_w), inner_w)}{RESET_COLOR}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}│{RESET_COLOR}{' ' * inner_w}{C_ALARM_WARN}│{RESET_COLOR}",
-            f"{C_ALARM_WARN}╰{'─' * inner_w}╯{RESET_COLOR}",
+            self._modal_top_border("Reset All Settings to Defaults", modal_w, t.alarm, t.alarm),
+            f"{t.alarm}│{t.reset}{' ' * inner_w}{t.alarm}│{t.reset}",
+            f"{t.alarm}│{t.reset}{pad_visible(truncate_visible('  Are you sure you want to reset all settings?', inner_w), inner_w)}{t.alarm}│{t.reset}",
+            f"{t.alarm}│{t.reset}{pad_visible(truncate_visible('  This restores default names, colors, alarms,', inner_w), inner_w)}{t.alarm}│{t.reset}",
+            f"{t.alarm}│{t.reset}{pad_visible(truncate_visible('  and sampling rate (2000ms).', inner_w), inner_w)}{t.alarm}│{t.reset}",
+            f"{t.alarm}│{t.reset}{' ' * inner_w}{t.alarm}│{t.reset}",
+            f"{t.alarm}│{t.reset}{t.highlight}{pad_visible(truncate_visible('  Press [Y] to confirm  |  [N] to cancel', inner_w), inner_w)}{t.reset}{t.alarm}│{t.reset}",
+            f"{t.alarm}│{t.reset}{' ' * inner_w}{t.alarm}│{t.reset}",
+            f"{t.alarm}╰{'─' * inner_w}╯{t.reset}",
         ]
         return modal_lines
 
     def _create_help_modal(self, cols: int, lines: int) -> List[str]:
         """Create Help modal displaying keys and features."""
+        t = ACTIVE_THEME
         modal_w = min(72, cols - 4)
         inner_w = modal_w - 2
         cfg_msg = f"Config file: {self.config.config_path}"
         ver_label = f" v{get_app_version()} "
         if inner_w > visible_len(ver_label) + 1:
             left_dashes = "─" * (inner_w - visible_len(ver_label) - 1)
-            bottom_border = f"{C_MODAL_BORDER}╰{left_dashes}{C_DIM}{ver_label}{C_MODAL_BORDER}─╯{RESET_COLOR}"
+            bottom_border = f"{t.modal_border}╰{left_dashes}{t.dim}{ver_label}{t.modal_border}─╯{t.reset}"
         else:
-            bottom_border = f"{C_MODAL_BORDER}╰{'─' * inner_w}╯{RESET_COLOR}"
+            bottom_border = f"{t.modal_border}╰{'─' * inner_w}╯{t.reset}"
 
         modal_lines: List[str] = [
-            self._modal_top_border("Temp Top Help & Keyboard Shortcuts", modal_w, C_MODAL_BORDER, C_TITLE),
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{' ' * inner_w}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}1 - 9{RESET_COLOR}       : Toggle sensor visibility on graph in real time', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}+ / -{RESET_COLOR}       : Increase/decrease sample rate by 250ms (down to 100ms)', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}> / <{RESET_COLOR}       : Increase/decrease plot time window (30s..60m)', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}S / Enter{RESET_COLOR}   : Open Sensor Settings (rename, alarms, colors)', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}P{RESET_COLOR}           : Pause or resume live graph updates', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{pad_visible(truncate_visible(f'  {C_KEY}Q / Esc{RESET_COLOR}     : Quit application', inner_w), inner_w)}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{' ' * inner_w}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  ' + cfg_msg, inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}",
-            f"{C_MODAL_BORDER}│{RESET_COLOR}{C_DIM}{pad_visible(truncate_visible('  Press any key to close this help window', inner_w), inner_w)}{RESET_COLOR}{C_MODAL_BORDER}│{RESET_COLOR}",
+            self._modal_top_border("Temp Top Help & Keyboard Shortcuts", modal_w, t.modal_border, t.title),
+            f"{t.modal_border}│{t.reset}{' ' * inner_w}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.key}1 - 9{t.reset}       : Toggle sensor visibility on graph in real time', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.key}+ / -{t.reset}       : Increase/decrease sample rate by 250ms (down to 100ms)', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.key}> / <{t.reset}       : Increase/decrease plot time window (30s..60m)', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.key}S / Enter{t.reset}   : Open Sensor Settings (rename, alarms, colors)', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.key}P{t.reset}           : Pause or resume live graph updates', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{pad_visible(truncate_visible(f'  {t.key}Q / Esc{t.reset}     : Quit application', inner_w), inner_w)}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{' ' * inner_w}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  ' + cfg_msg, inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}",
+            f"{t.modal_border}│{t.reset}{t.dim}{pad_visible(truncate_visible('  Press any key to close this help window', inner_w), inner_w)}{t.reset}{t.modal_border}│{t.reset}",
             bottom_border,
         ]
         return modal_lines
 
     def _apply_modal(self, frame: List[str], modal_lines: List[str]):
         """Superimpose modal dialog centered on top of the frame."""
+        t = ACTIVE_THEME
         modal_h = len(modal_lines)
         if not modal_h:
             return
@@ -1042,4 +1099,4 @@ class TempTopApp:
             right_len = max(0, self.cols - (start_x + modal_w) - 1)
             left_spaces = " " * left_len
             right_spaces = " " * right_len
-            frame[target_y] = f"{C_BORDER}│{RESET_COLOR}{left_spaces}{m_line}{right_spaces}{C_BORDER}│{RESET_COLOR}"
+            frame[target_y] = f"{t.border}│{t.reset}{left_spaces}{m_line}{right_spaces}{t.border}│{t.reset}"

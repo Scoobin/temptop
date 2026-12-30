@@ -7,7 +7,7 @@ with 10°C guide lines, temperature axis, and btop-styled box frames.
 import time
 import math
 from typing import List, Dict, Tuple, Optional, Any
-from config import resolve_color, RESET_COLOR
+from config import ACTIVE_THEME
 
 # Unicode Braille bitmask mappings:
 # A Braille character cell is 2 columns (x in 0..1) by 4 rows (y in 0..3)
@@ -24,14 +24,9 @@ BRAILLE_DOT_MAP: Dict[Tuple[int, int], int] = {
 
 BRAILLE_BASE = 0x2800
 
-# Guide line color: sleek dark grey
-GUIDE_COLOR = "\033[38;2;75;80;92m"       # Subtle slate grey for 10°C guide lines
+# Guide characters
 GUIDE_CHAR = "┄"                          # Clean dotted dashed horizontal guide
 TIME_MARKER_CHAR = "┼"                    # Vertical time-interval intersection on top/bottom guides
-AXIS_COLOR = "\033[38;2;140;145;160m"     # Dim silver for axis text
-LABEL_COLOR = "\033[38;2;180;190;210m"    # Crisp light blue-grey for numbers
-BORDER_COLOR = "\033[38;2;90;105;130m"    # btop steel blue border
-TIME_COLOR = "\033[38;2;160;175;195m"
 
 # Time-axis vertical guideline intervals (in seconds) per plot duration (in seconds)
 TIME_MARKER_INTERVALS: Dict[int, int] = {
@@ -79,12 +74,15 @@ class BraillePlotter:
         if plot_width < 10 or plot_height < 4:
             return [" " * plot_width] * plot_height, oldest_time_str, latest_time_str
 
-        # 1. Determine raw min/max from displayed temperatures
+        # 1. Snapshot histories once (thread-safe against background polling) and determine raw min/max
+        dev_histories: Dict[int, List[Tuple[float, float]]] = {}
         displayed_temps: List[float] = []
-        for dev in devices:
+        for dev_idx, dev in enumerate(devices):
             if not dev.enabled:
                 continue
-            visible_readings = [temp for t, temp in dev.history if t >= start_time]
+            hist = dev.get_history_snapshot() if hasattr(dev, "get_history_snapshot") else list(dev.history)
+            dev_histories[dev_idx] = hist
+            visible_readings = [temp for t, temp in hist if t >= start_time]
             if visible_readings:
                 displayed_temps.extend(visible_readings)
             elif dev.current_temp is not None:
@@ -187,14 +185,14 @@ class BraillePlotter:
         dev_colors: Dict[int, str] = {}
 
         for dev_idx, dev in enumerate(devices):
-            if not dev.enabled or not dev.history:
+            if not dev.enabled:
+                continue
+            history_pts = dev_histories.get(dev_idx)
+            if not history_pts:
                 continue
 
             color_code = dev.get_color_code()
             dev_colors[dev_idx] = color_code
-            history_pts = list(dev.history)
-            if not history_pts:
-                continue
 
             # Compute sub-pixel positions for each historical sample
             pixel_pts: List[Tuple[int, int]] = []
@@ -285,17 +283,22 @@ class BraillePlotter:
         marker_cols = self._get_time_marker_columns(plot_width, duration_seconds)
         top_bottom_rows = {min(guide_rows.keys()), max(guide_rows.keys())} if guide_rows else set()
 
+        guide_color = ACTIVE_THEME.guide
+        axis_color = ACTIVE_THEME.axis
+        label_color = ACTIVE_THEME.label
+        reset_color = ACTIVE_THEME.reset
+
         # Assemble formatted rows with guide markers on both left and right sides
         rows: List[str] = []
         for r in range(plot_height):
             # Left and right axis labels
             if r in guide_rows:
                 deg = guide_rows[r]
-                axis_left = f"{LABEL_COLOR}{deg:3d}°C{AXIS_COLOR}┤{RESET_COLOR}"
-                axis_right = f"{AXIS_COLOR}├{RESET_COLOR}{LABEL_COLOR}{deg:3d}°C{RESET_COLOR}"
+                axis_left = f"{label_color}{deg:3d}°C{axis_color}┤{reset_color}"
+                axis_right = f"{axis_color}├{reset_color}{label_color}{deg:3d}°C{reset_color}"
             else:
-                axis_left = f"     {AXIS_COLOR}│{RESET_COLOR}"
-                axis_right = f"{AXIS_COLOR}│{RESET_COLOR}     "
+                axis_left = f"     {axis_color}│{reset_color}"
+                axis_right = f"{axis_color}│{reset_color}     "
 
             # Graph plot characters
             line_parts = [axis_left]
@@ -310,21 +313,21 @@ class BraillePlotter:
                         current_active_color = color
                     line_parts.append(chr(BRAILLE_BASE + mask))
                 elif r in guide_rows:
-                    if current_active_color != GUIDE_COLOR:
-                        line_parts.append(GUIDE_COLOR)
-                        current_active_color = GUIDE_COLOR
+                    if current_active_color != guide_color:
+                        line_parts.append(guide_color)
+                        current_active_color = guide_color
                     if r in top_bottom_rows and c in marker_cols:
                         line_parts.append(TIME_MARKER_CHAR)
                     else:
                         line_parts.append(GUIDE_CHAR)
                 else:
                     if current_active_color != "":
-                        line_parts.append(RESET_COLOR)
+                        line_parts.append(reset_color)
                         current_active_color = ""
                     line_parts.append(" ")
 
             if current_active_color != "":
-                line_parts.append(RESET_COLOR)
+                line_parts.append(reset_color)
 
             line_parts.append(axis_right)
             rows.append("".join(line_parts))

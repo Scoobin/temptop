@@ -2,6 +2,18 @@
 # Terminal temperature monitoring program by Scoobin.
 
 
+## [0.11.0]
+
+### Added
+- Colour themes: 16 themes (13 dark themes and 3 light-background themes) accessible from Sensor Settings via `T`, with live preview.
+
+### Changed
+- Simplified the top-right header controls to `Rate: - 2000ms +` and `Time: < 5m >` (removing square brackets and slashes while keeping the `-`, `+`, `<`, `>` highlight colour).
+
+### Fixed
+- Attempted fix for `RuntimeError: deque mutated during iteration` crash by making sensor history reads and device list snapshots thread-safe against background polling.
+
+
 ## [0.10.0]
 
 ### Added

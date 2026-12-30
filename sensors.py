@@ -46,20 +46,28 @@ class SensorDevice:
         # Store up to 3600s (1 hr) of history at 100ms resolution -> max 36,000 pts
         # (deque with maxlen keeps memory strictly bounded)
         self.history: deque[Tuple[float, float]] = deque(maxlen=40000)
+        self._lock = threading.Lock()
 
     def record_reading(self, temp: float, timestamp: float):
         """Record a new temperature reading."""
-        self.current_temp = temp
-        if self.session_max_temp is None or temp > self.session_max_temp:
-            self.session_max_temp = temp
-        if self.session_min_temp is None or temp < self.session_min_temp:
-            self.session_min_temp = temp
-        self.history.append((timestamp, temp))
+        with self._lock:
+            self.current_temp = temp
+            if self.session_max_temp is None or temp > self.session_max_temp:
+                self.session_max_temp = temp
+            if self.session_min_temp is None or temp < self.session_min_temp:
+                self.session_min_temp = temp
+            self.history.append((timestamp, temp))
+
+    def get_history_snapshot(self) -> List[Tuple[float, float]]:
+        """Return a thread-safe copy of the temperature history."""
+        with self._lock:
+            return list(self.history)
 
     def reset_stats(self):
         """Reset session min/max statistics."""
-        self.session_max_temp = self.current_temp
-        self.session_min_temp = self.current_temp
+        with self._lock:
+            self.session_max_temp = self.current_temp
+            self.session_min_temp = self.current_temp
 
     def is_alarming(self) -> bool:
         """Check if this sensor currently violates its alarm threshold."""
@@ -392,13 +400,27 @@ class SensorManager:
             pass
         return mapping
 
+    def get_devices_snapshot(self) -> List[SensorDevice]:
+        """Return a thread-safe list of unique devices in display order."""
+        with self.lock:
+            seen_ids = set()
+            result: List[SensorDevice] = []
+            for d in self.devices.values():
+                if d.device_id not in seen_ids:
+                    seen_ids.add(d.device_id)
+                    result.append(d)
+            return result
+
     def read_temperatures(self) -> Dict[str, float]:
         """Read latest temperatures from sensors."""
         readings: Dict[str, float] = {}
 
+        with self.lock:
+            dev_items = list(self.devices.items())
+
         # 1. First try reading direct sysfs paths (ultra fast, < 1ms)
         all_sysfs_found = True
-        for dev_id, dev in self.devices.items():
+        for dev_id, dev in dev_items:
             if dev.sysfs_path and os.path.exists(dev.sysfs_path):
                 try:
                     with open(dev.sysfs_path, "r") as f:
@@ -410,7 +432,7 @@ class SensorManager:
             else:
                 all_sysfs_found = False
 
-        if all_sysfs_found and len(readings) == len(self.devices):
+        if all_sysfs_found and len(readings) == len(dev_items):
             return readings
 
         # 2. Fallback to `sensors -j`

@@ -3,7 +3,7 @@
 > A Linux terminal hardware temperature monitor and Braille grapher inspired by **Psensor** and **btop**.
 
 ```
-╭─ temptop ───────────────────────────────────┤ Rate: 2000ms [+/-] ├─┤ Time: 5m [</>] ├─╮
+╭─ temptop ─────────────────────────────────┤ Rate: - 2000ms + ├─┤ Time: < 5m > ├─╮
 │ 65°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┼┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 │ 60°C┤┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄⣀⣀⣀⣀⠤⠤⠤⠔⠒⠒⠒⠉⠉⠉┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
 │ 50°C┤┄┄┄┄⢀⣀⣀⣀⠤⠤⠤⠔⠒⠒⠊⠉⠉⠉┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│
@@ -42,7 +42,7 @@
 - **Full-Featured Sensor Settings (`S` or `Enter`)**:
   - Seamless navigation with `Up`/`Down`, `k`/`j`, `PageUp`/`PageDown`, and `Home`/`End`.
   - Live graph display freezes cleanly while modals are open; upon exiting, graph refreshes with all background data gathered while in the menu.
-  - Rename sensors (including Compose key / UTF-8 characters such as `½`, `¼`), toggle visibility, adjust alarm thresholds with indicators, and cycle colors.
+  - Rename sensors (including Compose key / UTF-8 characters such as `½`, `¼`), toggle visibility, adjust alarm thresholds with indicators, cycle colors, and preview/switch between 16 colour themes (`T`).
 - **Audible & Visual Alarms**:
   - Optional terminal bell (`\a`) and alert header banner when any sensor exceeds its threshold.
 - **Configuration File**:
@@ -141,6 +141,7 @@ When inside Sensor Settings:
 - `+` / `-` (`Right` / `Left`): Adjust alarm threshold temperature (±1°C)
 - `C`: Cycle line color through the 16-color palette
 - `W` / `S`: Change display order of sensors
+- `T`: Open colour theme selector (`↑` / `↓` to preview & activate from 16 dark/light themes, `Esc` to return)
 - `Ctrl+D`: Reset all settings, names, colors, and alarms to factory defaults (with confirmation prompt)
 - `Enter` / `Esc` / `Q`: Close settings and return to graph
 
@@ -168,6 +169,9 @@ sound_alarm_enabled = true
 
 # Beep cooldown interval in seconds (default: 10 seconds between alarm beeps)
 alarm_beep_interval_seconds = 10
+
+# Active UI colour theme (default: "Default")
+theme = "Default"
 
 # ==============================================================================
 # HARDWARE TEMPERATURE DEVICES
